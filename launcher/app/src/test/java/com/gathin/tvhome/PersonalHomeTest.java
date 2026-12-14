@@ -35,9 +35,9 @@ public class PersonalHomeTest {
     public void packageLinesKeepEachAppsLinesInOrder() {
         Map<String, List<String>> lines = Config.packageLines(Arrays.asList(
                 "com.netflix.ninja=Say my name.", "bad entry", "=no package", "com.netflix.ninja=Bella ciao.",
-                "app.netmirror.newtv=One more episode.", "in.startv.hotstar="));
+                "com.spotify.tv.android=One more episode.", "in.startv.hotstar="));
         assertEquals(Arrays.asList("Say my name.", "Bella ciao."), lines.get("com.netflix.ninja"));
-        assertEquals(Collections.singletonList("One more episode."), lines.get("app.netmirror.newtv"));
+        assertEquals(Collections.singletonList("One more episode."), lines.get("com.spotify.tv.android"));
         assertNull(lines.get("in.startv.hotstar"));
         assertEquals(2, lines.size());
     }
