@@ -35,11 +35,12 @@ import java.time.ZoneId;
 
 /**
  * Night light: a warmer picture in the evening, off unless TV Setup turns it on (night_light.json, taken up at once
- * with no restart). It runs in the TV's own launcher process, held by {@link HomeKeyService}, so the schedule needs
+ * with no restart). It runs in the TV's own launcher process, held by {@link NightLightService}, so the schedule needs
  * nothing else to be connected and goes on with any app in front.
  *
  * On a Xiaomi TV with the picture's own colour settings it lowers the blue gain ({@link NightColours}); on any other,
- * it lays a capped tint over the screen ({@link NightOverlay}). Without the helper service it warms nothing, and only
+ * and in a Xiaomi picture mode that was never tried, it lays a capped tint over the screen ({@link NightOverlay}),
+ * which changes no setting. Without the helper service it warms nothing, and only
  * puts back what it still owes.
  *
  * How each picture mode was is kept twice before the first change: in this app's private storage (synced), and in the
@@ -80,6 +81,10 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
     private NightPlan plan;
     /** Just started or woke up: whatever is due is simply so, with no fade. */
     private boolean fresh = true, asked, watching;
+    /** The untried picture mode being shown and since when, or -1; and whether it was night at the last turn. */
+    private int untried = -1;
+    private long untriedSince;
+    private boolean wasOn, tinting;
     private String said;
 
     private NightLight(Context context) {
@@ -175,7 +180,8 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
         boolean over = plan.finished(now, ZoneId.systemDefault());
         if (over && !colours.owes() && strength == 0) {
             watch(false);
-            fresh = asked = false;
+            fresh = asked = wasOn = tinting = false;
+            untried = -1;
             say("off");
             return -1;
         }
@@ -184,12 +190,29 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
 
         boolean on = service != null && plan.on(now, ZoneId.systemDefault());
         NightColours.Pace pace = fresh ? NightColours.Pace.NOW : asked ? NightColours.Pace.QUICK : NightColours.Pace.SLOW;
-        boolean had = hasColours();
-        boolean tint = !had && !colours.owes();
+        int[] shown = xiaomi() ? read() : null;
+        boolean leave = shown != null && !colours.takes(shown[NightColours.MODE]);
+        tinting = leave || !hasColours() && !colours.owes();
         long next;
-        if (!tint) {
-            if (strength != 0 && overlay != null) overlay.show(strength = 0);
+        if (leave) {
+            // A film may be starting: nothing until the mode has settled, and tint() asks what is showing first.
+            long at = android.os.SystemClock.elapsedRealtime();
+            if (untried != shown[NightColours.MODE]) {
+                untried = shown[NightColours.MODE];
+                untriedSince = at;
+                resume = wasOn;   // it was warm already, so the tint is simply there
+                if (strength != 0 && overlay != null) overlay.show(0);
+                strength = tintTo = 0;
+            }
+            if (at - untriedSince < NightColours.SURE_MS) return NightColours.SURE_MS - (at - untriedSince);
+        }
+        wasOn = on;
+        if (!tinting) {
+            if (strength != 0 && overlay != null) overlay.show(0);
+            strength = tintTo = 0;
             colours.aim(on ? plan.warmth : 0, pace);
+            if (untried >= 0) colours.atOnce();   // back from a mode with the tint: not the start or end of the night
+            untried = -1;
             if (fresh) colours.atOnce();
             if (asked) colours.again();
             if (on && !permitted()) {
@@ -244,7 +267,7 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
                 return tintPace == NightColours.Pace.QUICK ? OVERLAY_STEP_MS / 5 : OVERLAY_STEP_MS;
             }
         }
-        say(on ? "on" : waiting(false, "off"));
+        say(on ? "on" : colours.owes() ? "owes" : waiting(false, "off"));
         return on ? OVERLAY_LOOK_MS : NightColours.IDLE_MS;
     }
 
@@ -296,7 +319,7 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
     /** Says what it's doing, for TV Setup to read; only when that changed. */
     private void say(String state) {
         boolean manual = plan != null && plan.manual(System.currentTimeMillis(), ZoneId.systemDefault());
-        String line = manual ? state + ", until tomorrow" : state;
+        String way = tinting ? "tint" : "colours", line = state + ", " + way + (manual ? ", until tomorrow" : "");
         if (line.equals(said)) return;
         said = line;
         Log.i(TAG, line);
@@ -304,7 +327,7 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
         if (dir == null) return;
         try {
             JSONObject j = new JSONObject().put("state", state).put("at", System.currentTimeMillis())
-                    .put("way", hasColours() ? "colours" : "tint").put("manual", manual);
+                    .put("way", way).put("manual", manual);
             write(new File(dir, STATE_FILE), j.toString());
         } catch (Exception e) {
             Log.w(TAG, "state not written: " + e);
@@ -318,9 +341,12 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
     }
 
     /** Xiaomi's names and numbers mean this only on its own TVs; the Android emulator stands in for one in tests. */
+    private static boolean xiaomi() {
+        return "xiaomi".equalsIgnoreCase(Build.MANUFACTURER) || "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE);
+    }
+
     private boolean hasColours() {
-        boolean emulator = "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE);
-        if (!"xiaomi".equalsIgnoreCase(Build.MANUFACTURER) && !emulator) return false;
+        if (!xiaomi()) return false;
         int[] s = read();
         if (s == null) return false;
         for (int i = NightColours.RED; i <= NightColours.BLUE; i++) if (s[i] < 500 || s[i] > 1500) return false;

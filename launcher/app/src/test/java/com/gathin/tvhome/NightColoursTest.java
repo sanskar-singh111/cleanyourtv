@@ -172,6 +172,15 @@ public class NightColoursTest {
         assertEquals(0, tv.writes);
     }
 
+    /** Where the tint is used instead: any mode but the tried ones, and never one that still has to be put back. */
+    @Test
+    public void itTakesTheTriedModesAndThoseItOwes() {
+        assertTrue(night.takes(15) && night.takes(9));
+        for (int mode : new int[]{0, 1, 4, 10, 14, 16, -1}) assertFalse("mode " + mode, night.takes(mode));
+        NightColours owing = new NightColours(tv, tv, "v1|4:2,1024,1024,1024:900,900,900:0");
+        assertTrue("what it owes is put back first", owing.takes(4));
+    }
+
     @Test
     public void nothingIsWrittenWithHdrOrAnInput() {
         for (String why : new String[]{"hdr", "input", "unknown"}) {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No key filtering, no events and no window content: this service only keeps Night light running and may lay its tint
+     over the screen. Never add canRequestFilterKeyEvents here: Night light must not change a remote button. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:description="@string/night_light_description" />

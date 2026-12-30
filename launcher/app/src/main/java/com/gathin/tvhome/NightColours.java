@@ -118,6 +118,11 @@ final class NightColours {
         return !was.isEmpty();
     }
 
+    /** Whether a picture mode is this one's to change: one it was tried in, or one it still has to put back. */
+    boolean takes(int mode) {
+        return TRIED.contains(mode) || was.containsKey(mode);
+    }
+
     /** One look, and at most one change. Returns the milliseconds until the next. */
     long step(long now) {
         int[] s = tv.read();
