@@ -37,6 +37,8 @@ import java.util.Set;
  * manager before any filtering service sees it, so a held volume button steps once on remotes that send no repeats of
  * their own; dropping the filter while an app is in front gives the app its held volume back.
  *
+ * It is also where Night light lives ({@link NightLight}): Android keeps this service running with any app in front.
+ *
  * Enable over adb:
  *   settings put secure enabled_accessibility_services com.gathin.tvhome/.HomeKeyService
  *   settings put secure accessibility_enabled 1
@@ -109,10 +111,12 @@ public class HomeKeyService extends AccessibilityService {
     public void onDestroy() {
         stopWaitingForUnlock();
         idleWait.removeCallbacks(idleGaveUp);
+        NightLight.detach(this);
         super.onDestroy();
     }
 
     private void loadConfig() {
+        NightLight.attach(this);
         // Keycodes and the panel choice can also come from a theme; theme.sh restarts this service.
         Config config = Config.load(this);
         // restore_key_services: note that this helper runs, so Home can put it back after a force stop. Here, not
@@ -224,6 +228,7 @@ public class HomeKeyService extends AccessibilityService {
     @Override
     public boolean onUnbind(Intent intent) {
         if (repairRecord) ServiceRepair.disconnected(this, getClass());
+        NightLight.detach(this);
         return super.onUnbind(intent);
     }
 

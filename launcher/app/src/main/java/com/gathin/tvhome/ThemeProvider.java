@@ -33,6 +33,9 @@ import java.util.Map;
  * for apps Home shows ({@link AppArt}). Every other mode, a delete or a name that isn't a package is refused there.
  * app_labels is the only query: those apps' own labels, one row each. Nothing can be inserted or updated.
  *
+ * night_light.json is Night light's settings: a write or delete of it is taken up at once, with no restart, and
+ * night_light_state.json says what Night light is doing ({@link NightLight}).
+ *
  * A write never truncates the real file: it goes to a temporary file in the same folder, which is synced and renamed
  * into place only when the writer closes it cleanly ({@link ThemeWrites}). A write cut short leaves the old file whole.
  */
@@ -83,6 +86,7 @@ public class ThemeProvider extends ContentProvider {
                         | ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_TRUNCATE, finisher(), e -> {
                             ThemeWrites.finish(tmp, f, e);
                             writes.done(f);
+                            NightLight.fileChanged(getContext(), f.getName());
                         });
             } catch (IOException | RuntimeException e) {
                 tmp.delete();
@@ -122,7 +126,9 @@ public class ThemeProvider extends ContentProvider {
         try {
             File f = file(uri);
             writes.awaitDone(f, WAIT_MS);
-            return f.delete() ? 1 : 0;
+            boolean gone = f.delete();
+            NightLight.fileChanged(getContext(), f.getName());
+            return gone ? 1 : 0;
         } catch (FileNotFoundException e) {
             return 0;
         }
