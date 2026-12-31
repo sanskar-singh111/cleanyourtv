@@ -140,6 +140,24 @@ public class NightColoursTest {
         assertEquals("", tv.kept);
     }
 
+    /** As on a TV: every change it makes to a setting wakes it again 150 ms later, long before the next one is due. */
+    @Test
+    public void itsOwnChangesDoNotHurryTheFade() {
+        for (int to : new int[]{600, 0}) {
+            night.aim(to, NightColours.Pace.SLOW);
+            long start = clock;
+            while (clock - start < 180000) {
+                int writes = tv.writes;
+                long next = night.step(clock);
+                if (to == 0 ? !night.owes() : "on".equals(night.state)) break;
+                clock += tv.writes > writes ? 150 : Math.max(20, next);
+            }
+            long took = (clock - start) / 1000;
+            assertTrue("to " + to + " took " + took + " s", took >= 50 && took <= 85);
+        }
+        assertEquals(before, tv.all());
+    }
+
     @Test
     public void onlyTheModeShownIsWrittenAndEachIsRestoredOnItsOwn() {
         night.aim(600, NightColours.Pace.NOW);

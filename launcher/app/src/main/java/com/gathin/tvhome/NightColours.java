@@ -86,6 +86,8 @@ final class NightColours {
     private int[] last;
     private long since;
     private int span = 0;
+    /** When the fade's next change is due. Its own writes wake this too, long before that. */
+    private long due;
     private int triesBack;
     private boolean retake;
     String state = "off";
@@ -102,6 +104,7 @@ final class NightColours {
         goal = warmth;
         this.pace = pace;
         span = 0;
+        due = 0;
     }
 
     /** The next change is made at once: the TV just woke up, or this just started. */
@@ -236,6 +239,7 @@ final class NightColours {
             mine.put(w.mode, to);
             return rest(goal > 0 ? "on" : "owes");
         }
+        if (pace != Pace.NOW && now < due) return due - now;
         String skip = tv.skip();
         if (skip != null) return skipped(skip);
         int next = to;
@@ -253,7 +257,10 @@ final class NightColours {
             if (!write(s, now, BLUE, next)) return IDLE_MS;
         }
         settled(now);
-        return pace == Pace.NOW ? SETTLE_MS : pace == Pace.SLOW ? STEP_MS : STEP_MS / 4;
+        if (pace == Pace.NOW) return SETTLE_MS;
+        long step = pace == Pace.SLOW ? STEP_MS : STEP_MS / 4;
+        due = now + step;
+        return step;
     }
 
     private long putBack(Was w, int[] s, long now) {
