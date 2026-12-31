@@ -85,6 +85,8 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
     private int untried = -1;
     private long untriedSince;
     private boolean wasOn, tinting;
+    /** It's warm only because the app asked to see it. */
+    private boolean preview;
     private String said;
 
     private NightLight(Context context) {
@@ -163,8 +165,8 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
 
     private void tick() {
         try {
-            long next = turn();
-            if (next >= 0) work.postDelayed(tick, next);
+            long next = turn(), left = plan.previewLeft(System.currentTimeMillis());
+            if (next >= 0) work.postDelayed(tick, left > 0 ? Math.min(next, left + 20) : next);
         } catch (RuntimeException e) {
             Log.w(TAG, "stopped a turn: " + e);
             work.postDelayed(tick, NightColours.IDLE_MS);
@@ -180,7 +182,7 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
         boolean over = plan.finished(now, ZoneId.systemDefault());
         if (over && !colours.owes() && strength == 0) {
             watch(false);
-            fresh = asked = wasOn = tinting = false;
+            fresh = asked = wasOn = tinting = preview = false;
             untried = -1;
             say("off");
             return -1;
@@ -191,8 +193,13 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
             return -1;   // the screen coming on starts it again
         }
 
-        boolean on = service != null && plan.on(now, ZoneId.systemDefault());
-        NightColours.Pace pace = fresh ? NightColours.Pace.NOW : asked ? NightColours.Pace.QUICK : NightColours.Pace.SLOW;
+        boolean due = plan.on(now, ZoneId.systemDefault()), previewed = preview;
+        boolean on = service != null && (due || plan.previewLeft(now) > 0);
+        preview = on && !due;
+        // Only the schedule's own start and end take their minute. A preview comes and goes like a change by hand.
+        if (asked) fresh = false;
+        NightColours.Pace pace = fresh ? NightColours.Pace.NOW
+                : asked || previewed && !on ? NightColours.Pace.QUICK : NightColours.Pace.SLOW;
         int[] shown = xiaomi() ? read() : null;
         boolean leave = shown != null && !colours.takes(shown[NightColours.MODE]);
         tinting = leave || !hasColours() && !colours.owes();
@@ -306,7 +313,8 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
             }
         }
         return new NightPlan(j.optString("schedule", NightPlan.OFF), j.optInt("from", 22 * 60), j.optInt("to", 7 * 60),
-                j.optInt("warmth", NightPlan.WARMTH), j.optLong("manual_at", 0), lat, lon);
+                j.optInt("warmth", NightPlan.WARMTH), j.optLong("manual_at", 0), lat, lon, j.optLong("preview_at", 0),
+                j.optLong("preview_ready", 0));
     }
 
     /** Listens to the picture settings and the screen, only while there is something to do. */
@@ -331,7 +339,7 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
     /** Says what it's doing, for TV Setup to read; only when that changed. */
     private void say(String state) {
         boolean manual = plan != null && plan.manual(System.currentTimeMillis(), ZoneId.systemDefault());
-        String way = tinting ? "tint" : "colours", line = state + ", " + way + (manual ? ", until tomorrow" : "");
+        String way = tinting ? "tint" : "colours", line = state + ", " + way + (manual ? ", until tomorrow" : "") + (preview ? ", preview" : "");
         if (line.equals(said)) return;
         said = line;
         Log.i(TAG, line);
@@ -339,7 +347,7 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
         if (dir == null) return;
         try {
             JSONObject j = new JSONObject().put("state", state).put("at", System.currentTimeMillis())
-                    .put("way", way).put("manual", manual);
+                    .put("way", way).put("manual", manual).put("preview", preview);
             write(new File(dir, STATE_FILE), j.toString());
         } catch (Exception e) {
             Log.w(TAG, "state not written: " + e);
@@ -402,6 +410,12 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
             Thread.currentThread().interrupt();
             return "unknown";
         }
+    }
+
+    @Override
+    public long pause(long ms) {
+        android.os.SystemClock.sleep(ms);
+        return android.os.SystemClock.elapsedRealtime();
     }
 
     // ---- The notes: this app's own copy first, synced, then the TV's

@@ -23,8 +23,22 @@ final class NightPlan {
     /** When "Turn on until tomorrow" was pressed, by the TV's clock, or 0. */
     final long manualAt;
     final double lat, lon;
+    /** When TV Setup asked to see the warmth, by the TV's clock, or 0. It ends by itself, whatever becomes of the app. */
+    final long previewAt;
+    static final long PREVIEW_MS = 20000;
+    /**
+     * When a preview was said to be coming, or 0: nothing shows, but the picture is watched for a while, so that how it
+     * is counts as known (NightColours.SURE_MS) by the time the first one is asked for.
+     */
+    final long readyAt;
+    static final long READY_MS = 10 * 60000;
 
     NightPlan(String schedule, int from, int to, int warmth, long manualAt, double lat, double lon) {
+        this(schedule, from, to, warmth, manualAt, lat, lon, 0, 0);
+    }
+
+    NightPlan(String schedule, int from, int to, int warmth, long manualAt, double lat, double lon, long previewAt,
+              long readyAt) {
         this.schedule = SUN.equals(schedule) || CUSTOM.equals(schedule) ? schedule : OFF;
         this.from = Math.floorMod(from, 1440);
         this.to = Math.floorMod(to, 1440);
@@ -32,6 +46,18 @@ final class NightPlan {
         this.manualAt = manualAt;
         this.lat = lat;
         this.lon = lon;
+        this.previewAt = previewAt;
+        this.readyAt = readyAt;
+    }
+
+    /** How much longer the warmth is shown because the app asked to see it, in milliseconds, or 0. */
+    long previewLeft(long now) {
+        return left(previewAt, PREVIEW_MS, now);
+    }
+
+    private static long left(long at, long lasts, long now) {
+        if (now < CLOCK_SET || at <= 0 || now < at - 2000) return 0;   // the clock was turned back
+        return Math.max(0, at + lasts - now);
     }
 
     private boolean placed() {
@@ -73,6 +99,7 @@ final class NightPlan {
         return now >= CLOCK_SET && manualAt > 0 && now >= manualAt && now < manualEnd(zone);
     }
 
+    /** On by the schedule or until tomorrow. A preview is apart from this. */
     boolean on(long now, ZoneId zone) {
         if (now < CLOCK_SET) return false;
         if (manual(now, zone)) return true;
@@ -84,8 +111,9 @@ final class NightPlan {
         return false;
     }
 
-    /** True when nothing will ever turn it on: no schedule, and any "until tomorrow" is over. */
+    /** True when nothing will ever turn it on: no schedule, and any "until tomorrow" or preview is over. */
     boolean finished(long now, ZoneId zone) {
-        return OFF.equals(schedule) && (manualAt <= 0 || now >= manualEnd(zone));
+        return OFF.equals(schedule) && previewLeft(now) == 0 && left(readyAt, READY_MS, now) == 0
+                && (manualAt <= 0 || now >= manualEnd(zone));
     }
 }

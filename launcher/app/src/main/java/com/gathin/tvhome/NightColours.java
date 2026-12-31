@@ -20,7 +20,10 @@ import java.util.TreeMap;
  *   this borrowed them, and is forgotten only once the mode reads back as it was;
  * - a mode that isn't being shown keeps its note until the TV shows it again, that night or weeks later;
  * - if someone changes the colours themselves, this lets go of that mode for the night, and keeps their choice;
- * - before every write {@link Tv#skip} is asked, and with HDR, Dolby Vision or an HDMI input nothing is written.
+ * - before every change {@link Tv#skip} is asked, and with HDR, Dolby Vision or an HDMI input nothing is written;
+ * - a gain under "User" is written only once its own value was seen there, or the TV had {@link #SETTLE_MS} to show it;
+ * - what was put back counts only once the TV answered with the preset's own gains. While it restarts, the settings keep
+ *   what is written but nothing takes it up, so then all of it is done again.
  *
  * One thing can't be seen from here: a TV that switches to a mode with exactly the same values, and says so only a
  * moment later. A write in that moment would reach the new mode. Writes happen only during a fade, so it is rare.
@@ -40,7 +43,11 @@ final class NightColours {
     /** Longer before a note is made or changed: two quick changes of mode can hide in one reading. */
     static final long SURE_MS = 6000;
     static final long STEP_MS = 2000, LOOK_AGAIN_MS = 15000, IDLE_MS = 60000;
-    private static final int SLOW_STEPS = 30, QUICK_STEPS = 3;
+    private static final int SLOW_STEPS = 30;
+    /** A change by hand: this long in all, however long each look at the screen takes. */
+    static final long QUICK_MS = 1500, QUICK_STEP_MS = 300;
+    /** How often the TV is looked at while it brings up "User", and how long its gains must hold to be noted. */
+    static final long GLANCE_MS = 25, HOLD_MS = 100;
 
     /** A schedule's start and end fade over about a minute; a change from the app is quick; waking up is at once. */
     enum Pace { SLOW, QUICK, NOW }
@@ -51,6 +58,8 @@ final class NightColours {
         boolean put(int what, int value);
         /** Why nothing may be written now ("hdr", "input", "unknown"), or null. */
         String skip();
+        /** Waits, and returns the time then, by the clock {@link #step} is given. */
+        long pause(long ms);
     }
 
     interface Store {
@@ -68,6 +77,12 @@ final class NightColours {
         boolean hands;
         /** Being put back: the gains first, then the temperature, so the right temperature means it's done. */
         boolean back;
+        /** {@link #user} was noted at first sight: one of its gains may still be on its way. */
+        boolean unsure;
+        /** Put back by this, but not yet seen to have arrived. TV Setup, which checks that itself, leaves this off. */
+        boolean open;
+        /** Not kept: the TV was there to hear it when "User" got its own gains back. */
+        boolean heard = true;
 
         Was(int mode, int temp, int red, int green, int blue) {
             this.mode = mode;
@@ -89,6 +104,9 @@ final class NightColours {
     private int[] last;
     private long since;
     private int span = 0;
+    /** Where and when a change by hand began. */
+    private int from;
+    private long began;
     /** When the fade's next change is due. Its own writes wake this too, long before that. */
     private long due;
     private int triesBack;
@@ -170,6 +188,7 @@ final class NightColours {
             return open(s, now);
         }
         if (w.user == null) return opened(w, s, now);
+        if (w.unsure) return sure(w, s, now);
         if (w.back) return putBack(w, s, now);
         if (!w.hands && !ours(w, s)) {
             if (now - since < SURE_MS) return SURE_MS - (now - since);
@@ -195,6 +214,7 @@ final class NightColours {
     private long open(int[] s, long now) {
         String skip = tv.skip();
         if (skip != null) return skipped(skip);
+        if (!same(s)) return SETTLE_MS;
         Was w = new Was(s[MODE], s[TEMP], s[RED], s[GREEN], s[BLUE]);
         if (w.temp == USER) w.user = new int[]{w.red, w.green, w.blue};
         was.put(w.mode, w);
@@ -204,8 +224,79 @@ final class NightColours {
             return IDLE_MS;
         }
         if (w.temp == USER) return move(w, s, Math.min(goal, w.blue), now);
-        write(s, now, TEMP, USER);
+        now = tv.pause(0);   // looking at the screen and keeping the note took a moment
+        boolean asked = write(s, now, TEMP, USER);
         state = "fading";
+        return asked ? borrow(w, now) : SETTLE_MS;
+    }
+
+    /**
+     * "User" shows its own gains, often a bluer picture, until the ones from before are written over them. So this waits
+     * for them here, notes them the moment they hold still, and puts the picture back as it looked. Only gains that
+     * were seen to change are written. One that comes later is noted in {@link #sure}, and nothing fades before that.
+     */
+    private long borrow(Was w, long now) {
+        int[] before = {w.red, w.green, w.blue}, seen = null;
+        long end = now + SETTLE_MS, held = now;
+        while (now < end) {
+            now = tv.pause(GLANCE_MS);
+            int[] s = tv.read();
+            if (s == null || s.length != 5 || s[MODE] != w.mode || s[TEMP] != USER) return SETTLE_MS;
+            int[] gains = {s[RED], s[GREEN], s[BLUE]};
+            if (Arrays.equals(gains, before)) {
+                seen = null;
+                continue;
+            }
+            if (!Arrays.equals(gains, seen)) {
+                seen = gains;
+                held = now;
+            }
+            if (now - held < HOLD_MS) continue;
+            w.user = gains;
+            w.unsure = true;
+            if (!save()) {
+                w.user = null;
+                w.unsure = false;
+                state = "unsaved";
+                return IDLE_MS;
+            }
+            last = s;
+            lookAsBefore(w, s, now);
+            return SETTLE_MS;
+        }
+        return 0;   // "User" looks the same, so nothing shows: opened() notes it
+    }
+
+    private void lookAsBefore(Was w, int[] s, long now) {
+        int[] before = {w.red, w.green, w.blue};
+        for (int i = 2; i >= 0; i--) {   // blue first: that is what shows
+            if (s[RED + i] != before[i] && !write(s, now, RED + i, before[i])) return;
+        }
+    }
+
+    /** "User" has held still for as long as anything has to: a gain that came after the others is noted now. */
+    private long sure(Was w, int[] s, long now) {
+        int[] before = {w.red, w.green, w.blue}, user = w.user.clone();
+        if (s[TEMP] == USER) {
+            for (int i = 0; i < 3; i++) if (s[RED + i] != before[i]) user[i] = s[RED + i];
+        }
+        boolean late = !Arrays.equals(user, w.user);
+        if (late) {
+            String skip = tv.skip();
+            if (skip != null) return skipped(skip);
+            if (!same(s)) return SETTLE_MS;
+        }
+        int[] first = w.user;
+        w.user = user;
+        w.unsure = late;
+        if (!save()) {
+            w.user = first;
+            w.unsure = true;
+            state = "unsaved";
+            return IDLE_MS;
+        }
+        if (!late) return 0;
+        lookAsBefore(w, s, now);
         return SETTLE_MS;
     }
 
@@ -260,10 +351,18 @@ final class NightColours {
         String skip = tv.skip();
         if (skip != null) return skipped(skip);
         int next = to;
-        if (pace != Pace.NOW) {
-            if (span == 0) span = Math.max(1, Math.abs(to - at));
-            int by = Math.max(1, (int) Math.ceil(span / (double) (pace == Pace.SLOW ? SLOW_STEPS : QUICK_STEPS)));
+        if (pace != Pace.NOW && span == 0) {
+            span = Math.max(1, Math.abs(to - at));
+            from = at;
+            began = now;
+        }
+        if (pace == Pace.SLOW) {
+            int by = Math.max(1, (int) Math.ceil(span / (double) SLOW_STEPS));
             next = start ? at : at < to ? Math.min(to, at + by) : Math.max(to, at - by);
+        } else if (pace == Pace.QUICK) {
+            // By the clock, not by steps: asking what is on the screen can take a slow TV as long as a step.
+            long gone = Math.min(QUICK_MS, now - began + QUICK_STEP_MS);
+            next = start ? at : from + (int) ((to - from) * gone / QUICK_MS);
         }
         if (!same(s)) return SETTLE_MS;
         state = "fading";
@@ -275,7 +374,7 @@ final class NightColours {
         }
         settled(now);
         if (pace == Pace.NOW) return SETTLE_MS;
-        long step = pace == Pace.SLOW ? STEP_MS : STEP_MS / 4;
+        long step = pace == Pace.SLOW ? STEP_MS : QUICK_STEP_MS;
         due = now + step;
         return step;
     }
@@ -283,7 +382,7 @@ final class NightColours {
     private long putBack(Was w, int[] s, long now) {
         int[] shown = {s[RED], s[GREEN], s[BLUE]}, before = {w.red, w.green, w.blue};
         boolean asItWas = s[TEMP] == w.temp && Arrays.equals(shown, before);
-        if (asItWas && (w.back || w.temp == USER)) return done(w);
+        if (asItWas && (w.back && w.heard || w.temp == USER)) return done(w);
         String skip = tv.skip();
         if (skip != null) return skipped(skip);
         if (!same(s)) return SETTLE_MS;
@@ -294,9 +393,9 @@ final class NightColours {
                 write(s, now, TEMP, USER);
                 return SETTLE_MS;
             }
-            w.back = true;
+            w.back = w.open = true;
             if (!save()) {
-                w.back = false;
+                w.back = w.open = false;
                 state = "unsaved";
                 return IDLE_MS;
             }
@@ -316,8 +415,19 @@ final class NightColours {
             write(s, now, TEMP, w.temp);
             return SETTLE_MS;
         }
-        // The preset is back and "User" is as it was; the preset's own gains are the TV's to say.
-        return done(w);
+        if (!asItWas && Arrays.equals(shown, w.user)) {
+            // The preset, still with the gains of "User": the TV isn't answering, so it may not have heard those either.
+            if (now - since < SURE_MS) return SURE_MS - (now - since);
+            w.heard = false;
+        } else if (w.heard) {
+            // The preset is back and "User" is as it was; the preset's own gains are the TV's to say.
+            return done(w);
+        } else {
+            w.heard = true;   // it answers now: once more, to see what it has under "User"
+            triesBack = 0;
+        }
+        write(s, now, TEMP, USER);
+        return SETTLE_MS;
     }
 
     private long done(Was w) {
@@ -384,7 +494,7 @@ final class NightColours {
                     .append(',').append(w.blue).append(':');
             if (w.user == null) b.append('-');
             else b.append(w.user[0]).append(',').append(w.user[1]).append(',').append(w.user[2]);
-            b.append(':').append((w.hands ? 1 : 0) | (w.back ? 2 : 0));
+            b.append(':').append((w.hands ? 1 : 0) | (w.back ? 2 : 0) | (w.unsure ? 4 : 0) | (w.back && w.open ? 8 : 0));
         }
         return b.toString();
     }
@@ -405,6 +515,9 @@ final class NightColours {
                 int flags = Integer.parseInt(f[3]);
                 w.hands = (flags & 1) != 0;
                 w.back = (flags & 2) != 0;
+                w.unsure = (flags & 4) != 0 && w.user != null;
+                w.open = w.back && (flags & 8) != 0;
+                w.heard = !w.open;   // cut off in the middle, perhaps because the TV was going down
                 out.put(w.mode, w);
             } catch (RuntimeException broken) {
                 // One broken note doesn't lose the others.
@@ -421,7 +534,10 @@ final class NightColours {
         Map<Integer, Was> all = parse(tvs);
         for (Was w : parse(mine).values()) {
             Was other = all.put(w.mode, w);
-            if (other != null && other.back) w.back = true;
+            if (other != null && other.back) {
+                w.back = true;
+                w.open = other.open;
+            }
         }
         return format(all.values());
     }

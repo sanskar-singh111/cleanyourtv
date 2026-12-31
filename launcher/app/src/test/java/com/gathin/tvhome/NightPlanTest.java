@@ -60,6 +60,27 @@ public class NightPlanTest {
         assertFalse("with a schedule, at its end", plan("custom", 1320, 300, at(10, 20, 0)).on(at(11, 5, 1), DELHI));
     }
 
+    /** Seen from the app, with any schedule or none: it ends by itself and is never the schedule's own doing. */
+    @Test
+    public void aPreviewEndsByItself() {
+        long at = at(10, 12, 0);
+        NightPlan p = new NightPlan("off", 0, 0, 600, 0, 28.65, 77.23, at, 0);
+        assertEquals(20000, p.previewLeft(at));
+        assertEquals(1000, p.previewLeft(at + 19000));
+        assertEquals(0, p.previewLeft(at + 20000));
+        assertFalse("not on by the schedule", p.on(at, DELHI));
+        assertFalse(p.finished(at + 19000, DELHI));
+        assertTrue(p.finished(at + 20000, DELHI));
+        assertEquals("the clock was turned back", 0, p.previewLeft(at - 60000));
+        assertEquals(0, new NightPlan("off", 0, 0, 600, 0, 0, 0, 1000, 0).previewLeft(2000));
+        assertEquals(0, plan("custom", 1320, 420, 0).previewLeft(at));
+        NightPlan coming = new NightPlan("off", 0, 0, 600, 0, 28.65, 77.23, 0, at);
+        assertEquals("only watched", 0, coming.previewLeft(at));
+        assertFalse(coming.on(at, DELHI));
+        assertFalse(coming.finished(at + 599000, DELHI));
+        assertTrue(coming.finished(at + 600000, DELHI));
+    }
+
     @Test
     public void offAndAnUnsetClock() {
         assertFalse(plan("off", 0, 0, 0).on(at(10, 23, 0), DELHI));
