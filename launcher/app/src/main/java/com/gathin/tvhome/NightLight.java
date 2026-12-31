@@ -204,6 +204,14 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
                 if (strength != 0 && overlay != null) overlay.show(0);
                 strength = tintTo = 0;
             }
+            if (NightColours.HDR.contains(shown[NightColours.MODE])) {   // no tint either
+                tinting = false;
+                wasOn = on;
+                if (asked) colours.again();
+                fresh = asked = false;
+                say(on ? "skip-hdr" : colours.owes() ? "owes" : waiting(false, "off"));
+                return NightColours.IDLE_MS;
+            }
             if (at - untriedSince < NightColours.SURE_MS) return NightColours.SURE_MS - (at - untriedSince);
         }
         wasOn = on;

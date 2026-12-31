@@ -17,6 +17,9 @@ final class NightVideo {
             "dataspace[=:]\\s*[^\\s,\\]]*(?:PQ|HLG|2020|2100|DOLBY)|hdr metadata types=[1-9]", Pattern.CASE_INSENSITIVE);
     private static final Pattern SIDEBAND = Pattern.compile("sideband(?: stream=(\\S+))?", Pattern.CASE_INSENSITIVE);
 
+    /** A Mstar TV's list of what its display chip can do, there on every screen. It says nothing about a layer. */
+    private static final Pattern CAN_SIDEBAND = Pattern.compile("^[ \\t]*SidebandStream[ \\t]*$", Pattern.MULTILINE);
+
     private NightVideo() {}
 
     /** "hdr", "input", "unknown", or null when the picture is an ordinary one. */
@@ -32,7 +35,7 @@ final class NightVideo {
         if (!listed || text.contains("DUMP TIMEOUT") || layers.contains("Permission Denial")) return "unknown";
         if (!layers.toLowerCase(java.util.Locale.ROOT).contains("dataspace")) return "unknown";
         // A video the TV's own chip draws straight to the panel: Android can't say what format it's in.
-        Matcher m = SIDEBAND.matcher(layers);
+        Matcher m = SIDEBAND.matcher(CAN_SIDEBAND.matcher(layers).replaceAll(""));
         while (m.find()) {
             String stream = m.group(1);
             if (stream == null || !stream.matches("0x0+|0|null|\\(nil\\)")) return "unknown";

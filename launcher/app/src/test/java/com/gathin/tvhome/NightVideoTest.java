@@ -33,6 +33,22 @@ public class NightVideoTest {
         assertEquals("input", skip(LAYERS, "  sessionStateMap:\n      inputId: com.mediatek/.HdmiInputService/HW5\n  mCallbacks:\n"));
     }
 
+    /** What a Mstar Xiaomi TV said on Home, with an ordinary video, and with HDR10 on YouTube. */
+    @Test
+    public void aRealTv() {
+        String home = "      sideband stream=0x0 \n"
+                + "      isOpaque=true hasProtectedContent=false dataspace=UNKNOWN (0) hdr metadata types=0 colorTransform=[[1.000]]\n"
+                + "  FramebufferSurface: dataspace: Default(0)\n"
+                + "RenderEngine last dataspace conversion: (Default) to (Default)\n"
+                + "  SidebandStream\n";
+        String video = "      sideband stream=0x0 \n      isOpaque=true dataspace=%s hdr metadata types=%d colorTransform=[[1.000]]\n";
+        assertNull("Home", skip(home, INPUTS));
+        assertNull("ordinary", skip(String.format(video, "V0_BT709 (281083904)", 0) + home, INPUTS));
+        assertEquals("hdr", skip(String.format(video, "BT2020_ITU_PQ (298188800)", 3) + home, INPUTS));
+        assertEquals("drawn by the chip", "unknown", skip(home + "      sideband stream=0xaa3bd0f0 \n", INPUTS));
+        assertEquals("a layer of that kind", "unknown", skip(home + "      hwc: layer=0x0828 composition=SIDEBAND (5) dataspace=UNKNOWN\n", INPUTS));
+    }
+
     @Test
     public void whatTheTvDoesNotSayIsNotAnOrdinaryPicture() {
         assertEquals("unknown", NightVideo.skip(null));

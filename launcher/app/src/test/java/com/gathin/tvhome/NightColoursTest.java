@@ -106,10 +106,13 @@ public class NightColoursTest {
         }
     }
 
+    /** Two modes it may change, for what happens between them. On a TV it is only {@link NightColours#TRIED}. */
+    private static final Set<Integer> BOTH = new HashSet<>(Arrays.asList(9, 15));
+
     private long clock = 1000;
     private final FakeTv tv = new FakeTv();
     private final String before = tv.all();
-    private NightColours night = new NightColours(tv, tv, "");
+    private NightColours night = new NightColours(tv, tv, "", BOTH);
 
     private void run(long ms) {
         long end = clock + ms;
@@ -117,7 +120,7 @@ public class NightColoursTest {
     }
 
     private void restart() {
-        night = new NightColours(tv, tv, tv.kept);
+        night = new NightColours(tv, tv, tv.kept, BOTH);
     }
 
     @Test
@@ -195,8 +198,32 @@ public class NightColoursTest {
     public void itTakesTheTriedModesAndThoseItOwes() {
         assertTrue(night.takes(15) && night.takes(9));
         for (int mode : new int[]{0, 1, 4, 10, 14, 16, -1}) assertFalse("mode " + mode, night.takes(mode));
-        NightColours owing = new NightColours(tv, tv, "v1|4:2,1024,1024,1024:900,900,900:0");
+        NightColours owing = new NightColours(tv, tv, "v1|4:2,1024,1024,1024:900,900,900:0", BOTH);
         assertTrue("what it owes is put back first", owing.takes(4));
+    }
+
+    /** The real TV's HDR mode, before its layers say that it's HDR. */
+    @Test
+    public void onATvOnlyTheModeForHomeAndOrdinaryVideoIsChanged() {
+        night = new NightColours(tv, tv, "");
+        assertTrue(night.takes(9));
+        assertFalse(night.takes(15));
+        assertTrue(NightColours.HDR.contains(15) && !NightColours.HDR.contains(9));
+        night.aim(600, NightColours.Pace.NOW);
+        run(60000);
+        assertEquals("mode", night.state);
+        assertEquals(0, tv.writes);
+        tv.mode = 9;
+        run(20000);
+        assertArrayEquals(new int[]{9, 0, 1024, 977, 600}, tv.read());
+        tv.mode = 15;
+        run(60000);
+        assertEquals(new HashSet<>(Arrays.asList(9)), tv.written);
+        night.aim(0, NightColours.Pace.NOW);
+        tv.mode = 9;
+        run(30000);
+        assertEquals(before, tv.all());
+        assertFalse(night.owes());
     }
 
     @Test
@@ -249,7 +276,7 @@ public class NightColoursTest {
                         t.dieAt = at;
                         t.afterwards = kind == 1;
                     }
-                    NightColours n = new NightColours(t, t, "");
+                    NightColours n = new NightColours(t, t, "", BOTH);
                     n.aim(600, NightColours.Pace.SLOW);
                     long now = 1000, off = 100000, end = 400000;
                     while (now < end) {
@@ -258,7 +285,7 @@ public class NightColoursTest {
                             now += Math.max(20, Math.min(n.step(now), 5000));
                         } catch (IllegalStateException died) {
                             t.dieAt = t.dieAtSave = -1;
-                            n = new NightColours(t, t, t.kept);
+                            n = new NightColours(t, t, t.kept, BOTH);
                             if (now <= off) n.aim(600, NightColours.Pace.NOW);
                         }
                     }
@@ -275,7 +302,7 @@ public class NightColoursTest {
         for (int seed = 0; seed < 3000; seed++) {
             Random r = new Random(seed);
             FakeTv t = new FakeTv();
-            NightColours n = new NightColours(t, t, "");
+            NightColours n = new NightColours(t, t, "", BOTH);
             long now = 1000;
             int goal = 0;
             long changed = 0;
@@ -300,7 +327,7 @@ public class NightColoursTest {
                 if (what == 1) t.skip = r.nextBoolean() ? "hdr" : null;
                 if (what == 2) n.aim(goal = r.nextBoolean() ? 0 : 500 + r.nextInt(400), NightColours.Pace.values()[r.nextInt(3)]);
                 if (what == 3) {
-                    n = new NightColours(t, t, t.kept);
+                    n = new NightColours(t, t, t.kept, BOTH);
                     n.aim(goal, NightColours.Pace.NOW);
                 }
                 now += Math.max(20, Math.min(n.step(now), 1 + r.nextInt(t.oldValues == null && t.oldNumber == null ? 6000 : 300)));
@@ -326,7 +353,7 @@ public class NightColoursTest {
             FakeTv tv = new FakeTv();
             tv.pictures.get(15).gains.put(0, new int[]{1024, 1010, 1100});
             String before = tv.all();
-            NightColours night = new NightColours(tv, tv, "");
+            NightColours night = new NightColours(tv, tv, "", BOTH);
             long now = 1000;
             night.aim(600, NightColours.Pace.NOW);
             for (int i = 0; i < 40; i++) now += Math.max(20, night.step(now));

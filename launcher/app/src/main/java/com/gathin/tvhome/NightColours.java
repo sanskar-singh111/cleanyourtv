@@ -2,8 +2,8 @@ package com.gathin.tvhome;
 
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -30,8 +30,10 @@ import java.util.TreeMap;
 final class NightColours {
     static final int MODE = 0, TEMP = 1, RED = 2, GREEN = 3, BLUE = 4;
     static final int USER = 0;
-    /** The picture modes this was tried in on a real TV. Others may be the TV's HDR modes, so they are left alone. */
-    static final Set<Integer> TRIED = new HashSet<>(Arrays.asList(9, 15));
+    /** The picture mode this may change: a real TV's for Home and ordinary video. Others may be for HDR. */
+    static final Set<Integer> TRIED = Collections.singleton(9);
+    /** That TV's mode for HDR. It is in it some seconds before Android's layers say so, so the mode alone counts. */
+    static final Set<Integer> HDR = Collections.singleton(15);
 
     /** How long the five settings must hold still before they are believed: the TV writes them one after another. */
     static final long SETTLE_MS = 2500;
@@ -78,6 +80,7 @@ final class NightColours {
 
     private final Tv tv;
     private final Store store;
+    private final Set<Integer> tried;
     private final Map<Integer, Was> was = new TreeMap<>();
     /** The blue last written in each mode by this process. */
     private final Map<Integer, Integer> mine = new HashMap<>();
@@ -93,8 +96,13 @@ final class NightColours {
     String state = "off";
 
     NightColours(Tv tv, Store store, String notes) {
+        this(tv, store, notes, TRIED);
+    }
+
+    NightColours(Tv tv, Store store, String notes, Set<Integer> tried) {
         this.tv = tv;
         this.store = store;
+        this.tried = tried;
         was.putAll(parse(notes));
     }
 
@@ -123,7 +131,7 @@ final class NightColours {
 
     /** Whether a picture mode is this one's to change: one it was tried in, or one it still has to put back. */
     boolean takes(int mode) {
-        return TRIED.contains(mode) || was.containsKey(mode);
+        return tried.contains(mode) || was.containsKey(mode);
     }
 
     /** One look, and at most one change. Returns the milliseconds until the next. */
@@ -147,7 +155,7 @@ final class NightColours {
         boolean want = goal > 0;
         if (w == null) {
             if (!want) return rest(was.isEmpty() ? "off" : "owes");
-            if (!TRIED.contains(s[MODE])) return rest("mode");
+            if (!tried.contains(s[MODE])) return rest("mode");
             if (now - since < SURE_MS) return SURE_MS - (now - since);
             if (s[BLUE] <= goal) return rest("on");
             return open(s, now);
