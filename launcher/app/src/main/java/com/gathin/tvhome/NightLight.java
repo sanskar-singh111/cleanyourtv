@@ -186,7 +186,10 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
             return -1;
         }
         watch(true);
-        if (!power.isInteractive()) return -1;   // the screen coming on starts it again
+        if (!power.isInteractive()) {
+            colours.away();
+            return -1;   // the screen coming on starts it again
+        }
 
         boolean on = service != null && plan.on(now, ZoneId.systemDefault());
         NightColours.Pace pace = fresh ? NightColours.Pace.NOW : asked ? NightColours.Pace.QUICK : NightColours.Pace.SLOW;
@@ -195,6 +198,7 @@ final class NightLight implements NightColours.Tv, NightColours.Store {
         tinting = leave || !hasColours() && !colours.owes();
         long next;
         if (leave) {
+            colours.away();
             // A film may be starting: nothing until the mode has settled, and tint() asks what is showing first.
             long at = android.os.SystemClock.elapsedRealtime();
             if (untried != shown[NightColours.MODE]) {

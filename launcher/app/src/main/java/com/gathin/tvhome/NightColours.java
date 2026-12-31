@@ -120,6 +120,15 @@ final class NightColours {
         pace = Pace.NOW;
     }
 
+    /**
+     * The TV is in a mode that isn't looked at here, or its screen is off. What it shows when it comes back may be older
+     * than what was last written, so none of that is taken as known, or as someone's own choice.
+     */
+    void away() {
+        last = null;
+        mine.clear();
+    }
+
     /** Asked for from the app: also take up a mode again that someone's own change had it let go of. */
     void again() {
         retake = true;

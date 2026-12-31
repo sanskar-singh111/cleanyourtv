@@ -226,6 +226,27 @@ public class NightColoursTest {
         assertFalse(night.owes());
     }
 
+    /** HDR starts before the TV has kept the last change: it comes back with an older blue, which is nobody's choice. */
+    @Test
+    public void anOlderValueAfterAModeThatIsNotLookedAtIsItsOwn() {
+        for (int older : new int[]{608, 700, 816, 1100}) {
+            FakeTv t = new FakeTv();
+            t.mode = 9;
+            String was = t.all();
+            NightColours n = new NightColours(t, t, "");
+            n.aim(600, NightColours.Pace.QUICK);
+            long at = 1000;
+            for (int i = 0; i < 40; i++) at += Math.max(20, n.step(at));
+            assertEquals(600, t.blue());
+            n.away();   // NightLight's turn while the TV is in mode 15
+            t.pictures.get(9).gains.get(0)[2] = older;
+            n.aim(0, NightColours.Pace.NOW);
+            for (int i = 0; i < 40; i++) at += Math.max(20, n.step(at));
+            assertEquals("older value " + older, was, t.all());
+            assertFalse(n.owes());
+        }
+    }
+
     @Test
     public void nothingIsWrittenWithHdrOrAnInput() {
         for (String why : new String[]{"hdr", "input", "unknown"}) {
